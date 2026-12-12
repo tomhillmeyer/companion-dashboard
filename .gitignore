@@ -15,6 +15,7 @@ notarize.js
 entitlements.plist
 node_modules
 out
+licenses
 dist-ssr
 dist-final
 build-local.sh

@@ -4,7 +4,8 @@ import { isImageUrl } from './boxMigration';
 import { resolveLayerColor, resolveLayerRadius, computeLayerOverlaySize, computeBoxOpacity, getImageFromDB, resolveBoxNumber, resolveLayerMask, resolveLayerNumber, resolveLayerOffset, hasRadiusSources, computeRoiCropLayout } from './layerUtils';
 import { useElementSize } from './useElementSize';
 import { parseMarkdown, resolveSourceValue } from './useVariableFetcher';
-import { isElectron, isNative } from './platform';
+import { isNative } from './platform';
+import { useHostVideoStream } from './useHostVideoStream';
 import { FaVideoSlash } from 'react-icons/fa6';
 import './Box.css';
 import './BoxPreview.css';
@@ -257,58 +258,27 @@ const VideoLayerPreview = ({ layer, variableValues, borderRadius, refreshKey = 0
     const [videoError, setVideoError] = useState(false);
     const [videoNaturalSize, setVideoNaturalSize] = useState<{ width: number; height: number } | null>(null);
 
-    // Stream setup and cleanup
+    const stream = useHostVideoStream(layer.deviceId, { refreshKey });
+
+    // Attach the active stream to the <video> element (it is recreated when
+    // the ROI layout switches structure).
     useEffect(() => {
-        const deviceId = layer.deviceId;
-        setVideoError(false);
-        setVideoNaturalSize(null);
-
-        if (!deviceId) {
-            if (videoRef.current) videoRef.current.srcObject = null;
-            currentStreamRef.current = null;
-            return;
+        currentStreamRef.current = stream.stream;
+        setVideoError(stream.error);
+        if (!stream.stream) setVideoNaturalSize(null);
+        if (videoRef.current) {
+            videoRef.current.srcObject = stream.stream;
         }
+    }, [stream.stream, stream.error]);
 
-        // Only the Electron host owns cameras. Web clients receive video over
-        // WebRTC relay and the native app has no video support, so never ask
-        // the browser/WebView for camera permission here.
-        if (!isElectron()) {
-            if (videoRef.current) videoRef.current.srcObject = null;
+    // Reset error when the device changes and no stream is available.
+    useEffect(() => {
+        if (!layer.deviceId) {
+            setVideoError(false);
             currentStreamRef.current = null;
-            setVideoError(true);
-            return;
+            if (videoRef.current) videoRef.current.srcObject = null;
         }
-
-        let cancelled = false;
-        let acquiredStream: MediaStream | null = null;
-
-        const setup = async () => {
-            try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { deviceId: { exact: deviceId } },
-                    audio: false,
-                });
-                if (cancelled) { stream.getTracks().forEach(t => t.stop()); return; }
-                acquiredStream = stream;
-                currentStreamRef.current = stream;
-                if (videoRef.current) videoRef.current.srcObject = stream;
-            } catch (err) {
-                if (!cancelled) {
-                    console.warn('[BoxPreview] Video device unavailable:', err);
-                    setVideoError(true);
-                }
-            }
-        };
-
-        setup();
-
-        return () => {
-            cancelled = true;
-            currentStreamRef.current = null;
-            if (videoRef.current) videoRef.current.srcObject = null;
-            if (acquiredStream) acquiredStream.getTracks().forEach(t => t.stop());
-        };
-    }, [layer.deviceId, refreshKey]);
+    }, [layer.deviceId]);
 
     // Reassign stream after ROI toggle recreates the <video> element
     useEffect(() => {
@@ -325,10 +295,14 @@ const VideoLayerPreview = ({ layer, variableValues, borderRadius, refreshKey = 0
             setVideoNaturalSize({ width: video.videoWidth, height: video.videoHeight });
         };
         video.addEventListener('loadedmetadata', onMetadata);
+        video.addEventListener('resize', onMetadata);
         if (video.videoWidth > 0 && video.videoHeight > 0) {
             setVideoNaturalSize({ width: video.videoWidth, height: video.videoHeight });
         }
-        return () => video.removeEventListener('loadedmetadata', onMetadata);
+        return () => {
+            video.removeEventListener('loadedmetadata', onMetadata);
+            video.removeEventListener('resize', onMetadata);
+        };
     }, [layer.roi, layer.deviceId]);
 
     // Native app: video layers render nothing (same as the live box)

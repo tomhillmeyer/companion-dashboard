@@ -1130,3 +1130,102 @@ a {
 }
 
 @media (max-width: 768px) {}
+/* NDI output cards */
+.ndi-output-fields {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ndi-output-source-name {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 0 0;
+    font-size: 12px;
+    line-height: 1.35;
+    color: #b9b9b9;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ndi-output-controls {
+    display: flex;
+    gap: 8px;
+}
+
+.ndi-output-controls select {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 7px 8px;
+    background-color: #1a1a1a;
+    color: #fff;
+    border: 1px solid #3a3a3a;
+    border-radius: 4px;
+    font-size: 12px;
+}
+
+.ndi-output-status {
+    font-size: 11px;
+    line-height: 1.4;
+    color: #888;
+}
+
+.ndi-output-custom {
+    display: flex;
+    gap: 8px;
+}
+
+.ndi-output-custom label {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    color: #999;
+}
+
+.ndi-output-custom input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 7px 8px;
+    background-color: #1a1a1a;
+    color: #fff;
+    border: 1px solid #3a3a3a;
+    border-radius: 4px;
+    font-size: 12px;
+}
+
+.ndi-output-status.running {
+    color: #7bc96f;
+}
+
+.ndi-output-status.live {
+    color: #61BAFA;
+    font-weight: 600;
+}
+
+.ndi-output-status.error {
+    color: #ff7b7b;
+}
+
+.ndi-output-hint {
+    margin-top: 0;
+}
+
+.ndi-unavailable {
+    color: #ffb27b;
+}
+
+.ndi-link {
+    background: none;
+    border: none;
+    padding: 0;
+    margin: 0;
+    color: #61BAFA;
+    font: inherit;
+    cursor: pointer;
+    text-decoration: underline;
+}

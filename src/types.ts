@@ -215,6 +215,12 @@ export interface PageData {
     // true this page uses its own design width instead of the global setting.
     scaleEnabled?: boolean;
     designWidth?: number;
+    // Per-page NDI output (Electron host only). Enabled pages are published as
+    // separate NDI sources named "Companion Dashboard - <page name>".
+    ndiOutputEnabled?: boolean;
+    ndiOutputWidth?: number;
+    ndiOutputHeight?: number;
+    ndiOutputFps?: number;
 }
 
 // ============================================================================

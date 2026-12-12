@@ -9,6 +9,12 @@
  * - Signaling: Uses existing WebSocket connection
  */
 
+export interface ExternalStreamProvider {
+    has(deviceId: string): boolean;
+    acquire(deviceId: string): MediaStream | null;
+    release(deviceId: string): void;
+}
+
 export class VideoRelayManager {
     private peerConnections: Map<string, RTCPeerConnection> = new Map();
     private localStreams: Map<string, MediaStream> = new Map();
@@ -17,9 +23,22 @@ export class VideoRelayManager {
     private requestedDevices: Set<string> = new Set(); // Track which devices have been requested
     private wsMessageHandler: ((event: MessageEvent) => void) | null = null;
     private webrtcSignalHandler: any = null;
+    private clientDisconnectHandler: any = null;
+    private externalProvider: ExternalStreamProvider | null = null;
+    // clientId -> (connectionId -> deviceId), for releasing streams when a web
+    // client (including an NDI output window) disconnects.
+    private clientStreams: Map<string, Map<string, string>> = new Map();
 
     constructor(isElectronHost: boolean) {
         this.isElectronHost = isElectronHost;
+    }
+
+    /**
+     * Optional provider for non-camera sources (NDI inputs). Streams are owned
+     * by the provider and shared between consumers.
+     */
+    setExternalStreamProvider(provider: ExternalStreamProvider | null) {
+        this.externalProvider = provider;
     }
 
     /**
@@ -49,23 +68,36 @@ export class VideoRelayManager {
             (window as any).electronAPI?.offWebRTCSignaling?.(this.webrtcSignalHandler);
             this.webrtcSignalHandler = null;
         }
+        if (this.clientDisconnectHandler) {
+            (window as any).electronAPI?.offWebRTCClientDisconnected?.(this.clientDisconnectHandler);
+            this.clientDisconnectHandler = null;
+        }
+
+        // Release relay streams when a web client (or NDI output window) goes away.
+        this.clientDisconnectHandler = (window as any).electronAPI?.onWebRTCClientDisconnected?.((data: any) => {
+            if (data?.clientId) this.handleClientDisconnected(data.clientId);
+        });
 
         // Listen for WebRTC signaling from web clients via IPC
         this.webrtcSignalHandler = (window as any).electronAPI?.onWebRTCSignaling(async (data: any) => {
             console.log('[Electron Host] Received WebRTC signal from web client:', data.type, 'clientId:', data.clientId);
 
-            switch (data.type) {
-                case 'request-video-stream':
-                    await this.handleStreamRequest(data.deviceId, data.streamId, data.clientId);
-                    break;
+            try {
+                switch (data.type) {
+                    case 'request-video-stream':
+                        await this.handleStreamRequest(data.deviceId, data.streamId, data.clientId);
+                        break;
 
-                case 'webrtc-answer':
-                    await this.handleAnswer(data.deviceId, data.streamId, data.answer, data.clientId);
-                    break;
+                    case 'webrtc-answer':
+                        await this.handleAnswer(data.deviceId, data.streamId, data.answer, data.clientId);
+                        break;
 
-                case 'webrtc-ice-candidate':
-                    await this.handleIceCandidate(data.deviceId, data.streamId, data.candidate, data.clientId);
-                    break;
+                    case 'webrtc-ice-candidate':
+                        await this.handleIceCandidate(data.deviceId, data.streamId, data.candidate, data.clientId);
+                        break;
+                }
+            } catch (error) {
+                console.error('[Electron Host] Failed to handle WebRTC signal:', data.type, error);
             }
         });
     }
@@ -91,6 +123,18 @@ export class VideoRelayManager {
     async startBroadcasting(deviceId: string): Promise<void> {
         if (!this.isElectronHost) {
             console.warn('Only Electron host can start broadcasting');
+            return;
+        }
+
+        // Non-camera sources (NDI) are provided by an external stream manager.
+        if (this.externalProvider?.has(deviceId)) {
+            if (this.localStreams.has(deviceId)) return;
+            const stream = this.externalProvider.acquire(deviceId);
+            if (!stream) {
+                throw new Error(`Video source unavailable: ${deviceId}`);
+            }
+            this.localStreams.set(deviceId, stream);
+            console.log(`[Electron Host] Using external video source: ${deviceId}`);
             return;
         }
 
@@ -156,10 +200,15 @@ export class VideoRelayManager {
     }
 
     stopBroadcasting(deviceId: string) {
-        const stream = this.localStreams.get(deviceId);
-        if (stream) {
-            stream.getTracks().forEach(track => track.stop());
+        if (this.externalProvider?.has(deviceId)) {
+            this.externalProvider.release(deviceId);
             this.localStreams.delete(deviceId);
+        } else {
+            const stream = this.localStreams.get(deviceId);
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                this.localStreams.delete(deviceId);
+            }
         }
 
         // Close any peer connections for this device
@@ -297,6 +346,22 @@ export class VideoRelayManager {
 
         // Create unique ID for this peer connection
         const connectionId = `${deviceId}_${streamId}`;
+
+        // Track the device for this client so the stream is released when the
+        // client disconnects (browser tab or NDI output window).
+        let clientMap = this.clientStreams.get(clientId);
+        if (!clientMap) {
+            clientMap = new Map();
+            this.clientStreams.set(clientId, clientMap);
+        }
+        if (!clientMap.has(connectionId)) {
+            clientMap.set(connectionId, deviceId);
+            this.incrementDeviceRef(deviceId);
+        }
+
+        const previous = this.peerConnections.get(connectionId);
+        if (previous) previous.close();
+
         const pc = new RTCPeerConnection({
             iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
         });
@@ -331,6 +396,26 @@ export class VideoRelayManager {
             clientId,
             offer
         });
+    }
+
+    /**
+     * A web client (read-only tab, control tab, or NDI output window) went
+     * away. Close its peer connections and release its device references so
+     * camera/NDI captures stop when nothing else needs them.
+     */
+    private handleClientDisconnected(clientId: string) {
+        const clientMap = this.clientStreams.get(clientId);
+        if (!clientMap) return;
+        this.clientStreams.delete(clientId);
+
+        for (const [connectionId, deviceId] of clientMap) {
+            const pc = this.peerConnections.get(connectionId);
+            if (pc) {
+                try { pc.close(); } catch { /* already closed */ }
+                this.peerConnections.delete(connectionId);
+            }
+            this.decrementDeviceRef(deviceId);
+        }
     }
 
     /**
@@ -470,17 +555,26 @@ export class VideoRelayManager {
             (window as any).electronAPI?.offWebRTCSignaling?.(this.webrtcSignalHandler);
             this.webrtcSignalHandler = null;
         }
+        if (this.clientDisconnectHandler) {
+            (window as any).electronAPI?.offWebRTCClientDisconnected?.(this.clientDisconnectHandler);
+            this.clientDisconnectHandler = null;
+        }
         this.ws = null;
 
         // Stop all local streams
-        this.localStreams.forEach(stream => {
-            stream.getTracks().forEach(track => track.stop());
+        this.localStreams.forEach((stream, deviceId) => {
+            if (this.externalProvider?.has(deviceId)) {
+                this.externalProvider.release(deviceId);
+            } else {
+                stream.getTracks().forEach(track => track.stop());
+            }
         });
         this.localStreams.clear();
 
         // Close all peer connections
         this.peerConnections.forEach(pc => pc.close());
         this.peerConnections.clear();
+        this.clientStreams.clear();
         this.requestedDevices.clear();
     }
 }

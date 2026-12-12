@@ -3,6 +3,8 @@ COMPANION DASHBOARD - PERSONAL USE LICENSE
 Copyright (c) 2026 Tom Hillmeyer / Creativeland, LLC
 All rights reserved.
 
+Effective for Companion Dashboard v1.6.2 and later versions until superseded by a later revision.
+
 This license agreement ("Agreement") governs your use of Companion Dashboard 
 (the "Software").
 
@@ -106,6 +108,37 @@ If any provision of this Agreement is held to be unenforceable or invalid, such
 provision will be changed and interpreted to accomplish the objectives of such 
 provision to the greatest extent possible under applicable law, and the remaining 
 provisions will continue in full force and effect.
+
+13. THIRD-PARTY COMPONENTS; NDI®
+
+The Software includes third-party components, including the NDI® SDK provided by
+Vizrt NDI AB, the grandi NDI binding (Apache-2.0), Work Sans (SIL Open Font
+License 1.1), Electron/Chromium, and other open-source packages. Your use of
+those components is subject to their respective licenses. Copies are included
+with the Software under Help → Licenses & notices. A copy of the NDI® SDK
+License Agreement is included with the Software; information about NDI® is
+available at https://ndi.video/. To the extent of any conflict between this
+Agreement and a third-party license, the third-party license governs the
+applicable component.
+
+You agree to comply with the NDI® SDK License Agreement with respect to the NDI®
+components. You may not extract, redistribute, or use the NDI® runtime or other
+third-party components separately from the Software, and you may not distribute
+NDI® Tools. NDI® is a registered trademark of Vizrt NDI AB. Nothing in this
+Agreement implies that the Software is a product of, or is sponsored or endorsed
+by, Vizrt NDI AB or NewTek.
+
+This license does not grant rights to use the Software in any product or
+environment excluded from the NDI® SDK License Agreement, including fixed-purpose
+physical appliances, embedded devices using embedded-class operating systems, or
+restricted virtual or cloud environments.
+
+NDI® components and other third-party components are provided "AS IS" and
+without warranty of any kind. Vizrt NDI AB and NewTek are not parties to this
+Agreement and have no liability, warranty, or support obligations to you.
+Nothing in this Agreement restricts any rights granted to you under an applicable
+third-party open-source license, including the Apache License 2.0 or the SIL Open
+Font License 1.1.
 
 ---
 

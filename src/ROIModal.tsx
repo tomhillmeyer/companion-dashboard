@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import './ROIModal.css';
 import type { ROI } from './types';
-import { isElectron } from './platform';
+import { useHostVideoStream } from './useHostVideoStream';
 
 interface ROIModalProps {
     deviceId: string;
@@ -21,50 +21,18 @@ export default function ROIModal({ deviceId, initialROI, onSave, onCancel }: ROI
     const [resizeStart, setResizeStart] = useState<{ x: number; y: number; roi: ROI } | null>(null);
     const [videoBounds, setVideoBounds] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
 
-    // Setup video stream
+    // Setup video stream (camera or NDI; host only)
+    const liveStream = useHostVideoStream(deviceId);
     useEffect(() => {
-        let currentStream: MediaStream | null = null;
-
-        const setupVideoStream = async () => {
-            if (!deviceId) return;
-
-            // Camera capture is host-only — web clients and the native app must
-            // never trigger a permission prompt here.
-            if (!isElectron()) return;
-
-            try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: {
-                        deviceId: { exact: deviceId }
-                    },
-                    audio: false
-                });
-
-                currentStream = stream;
-
-                if (videoRef.current) {
-                    videoRef.current.srcObject = stream;
-                }
-            } catch (error) {
-                console.error('Error accessing video device:', error);
-            }
-        };
-
-        setupVideoStream();
-
+        const video = videoRef.current;
+        if (!video) return;
+        video.srcObject = liveStream.stream;
         return () => {
-            if (currentStream) {
-                currentStream.getTracks().forEach(track => track.stop());
-            }
-            if (videoRef.current) {
-                const oldStream = videoRef.current.srcObject as MediaStream;
-                if (oldStream) {
-                    oldStream.getTracks().forEach(track => track.stop());
-                }
-                videoRef.current.srcObject = null;
+            if (video.srcObject === liveStream.stream) {
+                video.srcObject = null;
             }
         };
-    }, [deviceId]);
+    }, [liveStream.stream]);
 
     // Calculate video bounds (accounting for object-fit: contain)
     useEffect(() => {
@@ -109,6 +77,7 @@ export default function ROIModal({ deviceId, initialROI, onSave, onCancel }: ROI
         const video = videoRef.current;
         if (video) {
             video.addEventListener('loadedmetadata', updateVideoBounds);
+            video.addEventListener('resize', updateVideoBounds);
             // Also try immediately in case it's already loaded
             updateVideoBounds();
         }
@@ -119,6 +88,7 @@ export default function ROIModal({ deviceId, initialROI, onSave, onCancel }: ROI
         return () => {
             if (video) {
                 video.removeEventListener('loadedmetadata', updateVideoBounds);
+                video.removeEventListener('resize', updateVideoBounds);
             }
             window.removeEventListener('resize', updateVideoBounds);
         };

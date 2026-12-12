@@ -102,6 +102,12 @@ This is a dashboard application that leverages the fact that Companion translate
 This project isn't directly affiliated with Bitfocus or Companion, but is obviously the backbone for this application. A huge thanks to the folks contributing to that project, especially [@krocheck](https://www.github.com/krocheck).
  - [Bitfocus Companion](https://bitfocus.io/companion)
 
+NDI® is a registered trademark of Vizrt NDI AB. NDI® support uses the [grandi](https://github.com/tux-tn/grandi) Node bindings and the NDI® SDK; see [ndi.video](https://ndi.video/).
+
+## Licensing
+
+Companion Dashboard is free for personal use under the [Personal Use License](LICENSE.txt). Commercial use requires a [Commercial License](COMMERCIAL-LICENSE.md).
+
 
 ##
 

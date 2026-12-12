@@ -473,6 +473,7 @@ const VideoLayerView = React.memo(({
                     playsInline
                     muted
                     onLoadedMetadata={handleLoadedMetadata}
+                    onResize={handleLoadedMetadata}
                     style={{
                         position: 'absolute',
                         top: `${-maskTop / vFactor}%`,
@@ -506,6 +507,7 @@ const VideoLayerView = React.memo(({
                     playsInline
                     muted
                     onLoadedMetadata={handleLoadedMetadata}
+                    onResize={handleLoadedMetadata}
                     style={{
                         position: 'absolute',
                         width: `${100 / roi.width * 100}%`,

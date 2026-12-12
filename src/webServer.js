@@ -288,6 +288,7 @@ class DashboardWebServer {
                 } else {
                     this.clients.delete(ws);
                 }
+                this.notifyClientDisconnected(ws);
             });
 
             ws.on('error', (error) => {
@@ -297,6 +298,7 @@ class DashboardWebServer {
                 } else {
                     this.clients.delete(ws);
                 }
+                this.notifyClientDisconnected(ws);
             });
         });
         
@@ -630,6 +632,14 @@ class DashboardWebServer {
         return endpoints;
     }
     
+    // Tell the host renderer that a web client's video relay connections can be
+    // torn down (NDI output windows and browser clients are transient).
+    notifyClientDisconnected(ws) {
+        if (!ws?.clientId) return;
+        if (!this.electronWindow || this.electronWindow.isDestroyed()) return;
+        this.electronWindow.webContents.send('webrtc-client-disconnected', { clientId: ws.clientId });
+    }
+
     // Send WebRTC signaling from Electron host to specific web client
     sendWebRTCSignal(data) {
         const { clientId, ...messageData } = data;

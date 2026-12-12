@@ -36,6 +36,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     offWebRTCSignaling: (handler) => {
         if (handler) ipcRenderer.removeListener('webrtc-signaling', handler);
     },
+    onWebRTCClientDisconnected: (callback) => {
+        const handler = (_event, data) => callback(data);
+        ipcRenderer.on('webrtc-client-disconnected', handler);
+        return handler;
+    },
+    offWebRTCClientDisconnected: (handler) => {
+        if (handler) ipcRenderer.removeListener('webrtc-client-disconnected', handler);
+    },
     onRequestVideoDevices: (callback) => {
         const handler = () => callback();
         ipcRenderer.on('request-video-devices-from-browser', handler);
@@ -51,6 +59,33 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     offCompanionButtonPress: (handler) => {
         if (handler) ipcRenderer.removeListener('companion-button-press', handler);
+    },
+    ndi: {
+        getStatus: () => ipcRenderer.invoke('ndi-status'),
+        listSources: (waitMs) => ipcRenderer.invoke('ndi-list-sources', waitMs),
+        subscribe: (sourceName) => ipcRenderer.invoke('ndi-subscribe', sourceName),
+        unsubscribe: (sourceName) => ipcRenderer.invoke('ndi-unsubscribe', sourceName),
+        syncOutputs: (outputs) => ipcRenderer.invoke('ndi-sync-outputs', outputs),
+        onFrame: (callback) => {
+            const handler = (_event, frame) => callback(frame);
+            ipcRenderer.on('ndi-frame', handler);
+            return () => ipcRenderer.removeListener('ndi-frame', handler);
+        },
+        onInputStatus: (callback) => {
+            const handler = (_event, status) => callback(status);
+            ipcRenderer.on('ndi-input-status', handler);
+            return () => ipcRenderer.removeListener('ndi-input-status', handler);
+        },
+        onOutputStatus: (callback) => {
+            const handler = (_event, status) => callback(status);
+            ipcRenderer.on('ndi-output-status', handler);
+            return () => ipcRenderer.removeListener('ndi-output-status', handler);
+        },
+        onOutputError: (callback) => {
+            const handler = (_event, status) => callback(status);
+            ipcRenderer.on('ndi-output-error', handler);
+            return () => ipcRenderer.removeListener('ndi-output-error', handler);
+        },
     },
     onMDNSStatusChanged: (callback) => {
         ipcRenderer.on('mdns-status-changed', () => callback());

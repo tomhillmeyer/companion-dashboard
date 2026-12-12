@@ -12,6 +12,7 @@ import ColorPicker from './ColorPicker';
 import FontPicker from './FontPicker';
 import type { VideoDevice } from './useVideoDevices';
 import ROIModal from './ROIModal';
+import { defaultNdiOutputName, isNdiDeviceId, NDI_ATTRIBUTION, openNdiLink, type NdiOutputStatusPayload } from './ndi';
 
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -128,6 +129,169 @@ const ScalingCard = ({
     </div>
 );
 
+// One NDI® output card per page: publishes the page as an NDI® source.
+const NDI_RESOLUTION_PRESETS = [
+    { value: '1280x720', label: '1280 × 720', width: 1280, height: 720 },
+    { value: '1920x1080', label: '1920 × 1080', width: 1920, height: 1080 },
+    { value: '3840x2160', label: '3840 × 2160', width: 3840, height: 2160 },
+];
+
+const NDI_MIN_DIMENSION = 64;
+const NDI_MAX_WIDTH = 7680;
+const NDI_MAX_HEIGHT = 4320;
+
+const clampEvenDimension = (value: number, min: number, max: number): number => {
+    const rounded = Number.isFinite(value) ? Math.round(value) : min;
+    const clamped = Math.max(min, Math.min(max, rounded));
+    if (clamped % 2 === 0) return clamped;
+    return clamped < max ? clamped + 1 : clamped - 1;
+};
+
+const NdiOutputCard = ({
+    page,
+    status,
+    disabled = false,
+    onChange,
+}: {
+    page: PageData;
+    status?: NdiOutputStatusPayload;
+    disabled?: boolean;
+    onChange: (patch: Partial<Pick<PageData, 'ndiOutputEnabled' | 'ndiOutputWidth' | 'ndiOutputHeight' | 'ndiOutputFps'>>) => void;
+}) => {
+    const enabled = !!page.ndiOutputEnabled;
+    const width = page.ndiOutputWidth ?? 1920;
+    const height = page.ndiOutputHeight ?? 1080;
+    const fps = page.ndiOutputFps ?? 30;
+    const preset = NDI_RESOLUTION_PRESETS.find(option => option.width === width && option.height === height);
+    const [customMode, setCustomMode] = useState(!preset);
+    const [customWidth, setCustomWidth] = useState(String(width));
+    const [customHeight, setCustomHeight] = useState(String(height));
+
+    useEffect(() => {
+        setCustomWidth(String(width));
+        setCustomHeight(String(height));
+    }, [width, height]);
+
+    const commitCustomSize = () => {
+        const nextWidth = clampEvenDimension(Number(customWidth), NDI_MIN_DIMENSION, NDI_MAX_WIDTH);
+        const nextHeight = clampEvenDimension(Number(customHeight), NDI_MIN_DIMENSION, NDI_MAX_HEIGHT);
+        setCustomWidth(String(nextWidth));
+        setCustomHeight(String(nextHeight));
+        onChange({ ndiOutputWidth: nextWidth, ndiOutputHeight: nextHeight });
+    };
+
+    let statusText = '';
+    let statusClass = '';
+    if (enabled) {
+        if (status?.state === 'error') {
+            statusText = status.error || 'Output error';
+            statusClass = 'error';
+        } else if (status?.state === 'running') {
+            const connections = status.connections ?? 0;
+            const receiverLabel = connections === 1 ? '1 receiver' : `${connections} receivers`;
+            const tally = status.onProgram ? ' · on air' : status.onPreview ? ' · preview' : '';
+            statusText = `${receiverLabel}${tally}`;
+            statusClass = status.onProgram ? 'live' : 'running';
+        } else {
+            statusText = 'Starting…';
+        }
+    }
+
+    return (
+        <div className="scale-card ndi-output-card">
+            <div className="scale-card-header">
+                <span className="scale-card-title">{page.name}</span>
+                <label className="nav-toggle" title={disabled ? 'NDI® is unavailable on this computer' : enabled ? 'Stop NDI® output' : 'Publish this page as NDI®'}>
+                    <input
+                        type="checkbox"
+                        checked={enabled}
+                        disabled={disabled}
+                        onChange={(e) => onChange({ ndiOutputEnabled: e.target.checked })}
+                        aria-label={`NDI® output for ${page.name}`}
+                    />
+                    <span className="nav-toggle-track" />
+                </label>
+            </div>
+            {enabled && (
+                <div className="ndi-output-fields">
+                    <div className="ndi-output-source-name" title="Name shown to NDI® receivers">
+                        {defaultNdiOutputName(page.name)}
+                    </div>
+                    <div className="ndi-output-controls">
+                        <select
+                            value={customMode ? 'custom' : (preset?.value ?? 'custom')}
+                            onChange={(e) => {
+                                if (e.target.value === 'custom') {
+                                    setCustomMode(true);
+                                    return;
+                                }
+                                const next = NDI_RESOLUTION_PRESETS.find(option => option.value === e.target.value);
+                                if (!next) return;
+                                setCustomMode(false);
+                                onChange({ ndiOutputWidth: next.width, ndiOutputHeight: next.height });
+                            }}
+                            aria-label={`NDI® resolution for ${page.name}`}
+                        >
+                            {NDI_RESOLUTION_PRESETS.map(option => (
+                                <option key={option.value} value={option.value}>{option.label}</option>
+                            ))}
+                            <option value="custom">Custom</option>
+                        </select>
+                        <select
+                            value={fps}
+                            onChange={(e) => onChange({ ndiOutputFps: Number(e.target.value) })}
+                            aria-label={`NDI® frame rate for ${page.name}`}
+                        >
+                            <option value={15}>15 fps</option>
+                            <option value={30}>30 fps</option>
+                            <option value={60}>60 fps</option>
+                        </select>
+                    </div>
+                    {customMode && (
+                        <div className="ndi-output-custom">
+                            <label>
+                                Width
+                                <input
+                                    type="number"
+                                    min={NDI_MIN_DIMENSION}
+                                    max={NDI_MAX_WIDTH}
+                                    step={2}
+                                    value={customWidth}
+                                    onChange={(e) => setCustomWidth(e.target.value)}
+                                    onBlur={commitCustomSize}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') e.currentTarget.blur();
+                                    }}
+                                    aria-label={`NDI® width for ${page.name}`}
+                                />
+                            </label>
+                            <label>
+                                Height
+                                <input
+                                    type="number"
+                                    min={NDI_MIN_DIMENSION}
+                                    max={NDI_MAX_HEIGHT}
+                                    step={2}
+                                    value={customHeight}
+                                    onChange={(e) => setCustomHeight(e.target.value)}
+                                    onBlur={commitCustomSize}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') e.currentTarget.blur();
+                                    }}
+                                    aria-label={`NDI® height for ${page.name}`}
+                                />
+                            </label>
+                        </div>
+                    )}
+                    {statusText && (
+                        <span className={`ndi-output-status ${statusClass}`}>{statusText}</span>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+};
+
 const SettingsMenu = forwardRef<{ toggle: () => void }, {
     onNewBox: () => void;
     connectionUrl: string;
@@ -176,6 +340,10 @@ const SettingsMenu = forwardRef<{ toggle: () => void }, {
     designWidth?: number;
     onDesignWidthChange?: (width: number) => void;
     onPageScaleChange?: (pageId: string, patch: { scaleEnabled?: boolean; designWidth?: number }) => void;
+    onPageNdiChange?: (pageId: string, patch: Partial<Pick<PageData, 'ndiOutputEnabled' | 'ndiOutputWidth' | 'ndiOutputHeight' | 'ndiOutputFps'>>) => void;
+    ndiAvailable?: boolean | null;
+    ndiError?: string | null;
+    ndiOutputStatus?: Record<string, NdiOutputStatusPayload>;
     textAnimation?: AnimationType;
     onTextAnimationChange?: (animation: AnimationType) => void;
     backgroundImageAnimation?: AnimationType;
@@ -234,6 +402,10 @@ const SettingsMenu = forwardRef<{ toggle: () => void }, {
     designWidth = 1920,
     onDesignWidthChange,
     onPageScaleChange,
+    onPageNdiChange,
+    ndiAvailable,
+    ndiError,
+    ndiOutputStatus = {},
     textAnimation = 'none',
     onTextAnimationChange,
     backgroundImageAnimation = 'none',
@@ -246,6 +418,9 @@ const SettingsMenu = forwardRef<{ toggle: () => void }, {
     isLicensed
 }, ref) => {
     const isElectron = typeof window !== 'undefined' && (window as any).electronAPI;
+
+    const cameraDevices = videoDevices.filter(device => device.kind !== 'ndi' && !isNdiDeviceId(device.deviceId));
+    const ndiVideoDevices = videoDevices.filter(device => device.kind === 'ndi' || isNdiDeviceId(device.deviceId));
 
     const [inputUrl, setInputUrl] = useState('');
     const [isValidUrl, setIsValidUrl] = useState<boolean | null>(null);
@@ -379,6 +554,7 @@ const SettingsMenu = forwardRef<{ toggle: () => void }, {
         companionConnection: false,
         font: true,
         responsiveScaling: true,
+        ndiOutput: true,
         background: true,
         animations: true,
         boxes: true,
@@ -1647,6 +1823,42 @@ const SettingsMenu = forwardRef<{ toggle: () => void }, {
                         </>
                     )}
 
+                    {isElectron && !Capacitor.isNativePlatform() && (
+                        <>
+                            <div className='section-label-container' onClick={(e) => { e.stopPropagation(); toggleSection('ndiOutput'); }}>
+                                <span className='section-label'>NDI® Output</span>
+                                {collapsedSections.ndiOutput ? <FaChevronDown /> : <FaChevronUp />}
+                            </div>
+                            {!collapsedSections.ndiOutput && (
+                                <div className='menu-section scaling-cards'>
+                                    <p className="scale-cards-hint ndi-output-hint">
+                                        Publish each page as its own NDI® source for NDI receivers on your network.
+                                    </p>
+                                    {[...pages].sort((a, b) => a.order - b.order).map(page => (
+                                        <NdiOutputCard
+                                            key={page.id}
+                                            page={page}
+                                            status={ndiOutputStatus[page.id]}
+                                            disabled={ndiAvailable === false}
+                                            onChange={(patch) => onPageNdiChange?.(page.id, patch)}
+                                        />
+                                    ))}
+                                    {ndiAvailable === false && (
+                                        <p className="scale-cards-hint ndi-unavailable">
+                                            {ndiError || 'NDI® is unavailable on this computer.'}
+                                        </p>
+                                    )}
+                                    <p className="scale-cards-hint">
+                                        Outputs use the local web server (started automatically).{' '}
+                                        <button type="button" className="ndi-link" onClick={openNdiLink}>ndi.video</button>
+                                        {' · '}
+                                        {NDI_ATTRIBUTION}.
+                                    </p>
+                                </div>
+                            )}
+                        </>
+                    )}
+
                     <div className='section-label-container' onClick={(e) => { e.stopPropagation(); toggleSection('background'); }}>
                         <span className='section-label'>Background</span>
                         {collapsedSections.background ? <FaChevronDown /> : <FaChevronUp />}
@@ -1834,11 +2046,24 @@ const SettingsMenu = forwardRef<{ toggle: () => void }, {
                                                             {canvasBackgroundVideoDeviceLabel ? `${canvasBackgroundVideoDeviceLabel} (not connected)` : 'Camera (not connected)'}
                                                         </option>
                                                     )}
-                                                    {videoDevices.map(device => (
-                                                        <option key={device.deviceId} value={device.deviceId}>
-                                                            {device.label}
-                                                        </option>
-                                                    ))}
+                                                    {cameraDevices.length > 0 && (
+                                                        <optgroup label="Cameras">
+                                                            {cameraDevices.map(device => (
+                                                                <option key={device.deviceId} value={device.deviceId}>
+                                                                    {device.label}
+                                                                </option>
+                                                            ))}
+                                                        </optgroup>
+                                                    )}
+                                                    {ndiVideoDevices.length > 0 && (
+                                                        <optgroup label="NDI® Sources">
+                                                            {ndiVideoDevices.map(device => (
+                                                                <option key={device.deviceId} value={device.deviceId}>
+                                                                    {device.label}
+                                                                </option>
+                                                            ))}
+                                                        </optgroup>
+                                                    )}
                                                 </select>
                                                 <button
                                                     type="button"
@@ -1862,7 +2087,14 @@ const SettingsMenu = forwardRef<{ toggle: () => void }, {
                                             </div>
                                             {videoDevices.length === 0 && (
                                                 <p style={{ margin: '8px 0 0', fontSize: '12px', color: '#999' }}>
-                                                    No cameras found. Use Refresh to grant camera access.
+                                                    No cameras or NDI® sources found. Use Refresh to grant camera access or rescan the network.
+                                                </p>
+                                            )}
+                                            {ndiVideoDevices.length > 0 && (
+                                                <p style={{ margin: '8px 0 0', fontSize: '11px', color: '#888' }}>
+                                                    <button type="button" className="ndi-link" onClick={openNdiLink}>ndi.video</button>
+                                                    {' · '}
+                                                    {NDI_ATTRIBUTION}.
                                                 </p>
                                             )}
                                             {canvasBackgroundVideoDeviceId && (

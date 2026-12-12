@@ -6,6 +6,9 @@ export interface VideoDevice {
     label: string;
     // True when the browser did not expose a real label (we synthesized one).
     labelIsFallback?: boolean;
+    // Cameras are enumerated locally; NDI sources are discovered on the host
+    // and use the `ndi:<source name>` device id form.
+    kind?: 'camera' | 'ndi';
 }
 
 // Stable empty list so the web-client sync effect can't re-run every render.
@@ -25,7 +28,8 @@ async function enumerateVideoDevices(): Promise<VideoDevice[]> {
         .map((device, index) => ({
             deviceId: device.deviceId,
             label: device.label || `Camera ${index + 1}`,
-            labelIsFallback: !device.label
+            labelIsFallback: !device.label,
+            kind: 'camera' as const,
         }));
 }
 

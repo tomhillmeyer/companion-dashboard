@@ -8,7 +8,7 @@
   "main": "src/main.js",
   "homepage": "./",
   "private": true,
-  "version": "1.6.1",
+  "version": "1.6.2",
   "scripts": {
     "electron": "electron .",
     "electron:dev": "concurrently \"npm run dev\" \"wait-on http://localhost:5173 && electron .\"",
@@ -17,13 +17,14 @@
     "build:ios": "vite build && npx cap sync ios",
     "ios": "npx cap open ios && open 'ios/Companion Dashboard/Companion Dashboard.xcodeproj",
     "preview": "vite preview",
+    "prepare:grandi": "node tools/prepare-grandi.mjs",
     "dist": "electron-builder",
-    "dist:mac:intel": "electron-builder --mac --x64",
-    "dist:mac:arm": "electron-builder --mac --arm64",
-    "dist:linux:intel": "electron-builder --linux --x64",
-    "dist:linux:arm": "electron-builder --linux --arm64",
-    "dist:win": "electron-builder --win --x64",
-    "dist:all": "electron-builder -mwl"
+    "dist:mac:intel": "node tools/prepare-grandi.mjs darwin x64 && electron-builder --mac --x64",
+    "dist:mac:arm": "node tools/prepare-grandi.mjs darwin arm64 && electron-builder --mac --arm64",
+    "dist:linux:intel": "node tools/prepare-grandi.mjs linux x64 && node tools/linux-deb.mjs --linux --x64",
+    "dist:linux:arm": "node tools/prepare-grandi.mjs linux arm64 && node tools/linux-deb.mjs --linux --arm64",
+    "dist:win": "node tools/prepare-grandi.mjs win32 x64 && electron-builder --win --x64",
+    "dist:all": "node tools/prepare-grandi.mjs darwin arm64 && node tools/prepare-grandi.mjs darwin x64 && node tools/prepare-grandi.mjs win32 x64 && node tools/prepare-grandi.mjs linux x64 && node tools/prepare-grandi.mjs linux arm64 && node tools/linux-deb.mjs -mwl"
   },
   "dependencies": {
     "@capacitor/core": "^7.0.0",
@@ -37,6 +38,7 @@
     "font-detective": "^2.0.0",
     "font-finder": "^1.1.0",
     "font-list": "^2.0.2",
+    "grandi": "2.0.2",
     "react": "^19.1.0",
     "react-colorful": "^5.6.1",
     "react-dom": "^19.1.0",
@@ -76,10 +78,22 @@
       "public/web-dashboard.html",
       "src/assets/**/*",
       "src/main.js",
+      "src/ndiService.js",
+      "src/ndiWorker.mjs",
       "src/webServer.js",
       "src/fullAppServer.js",
       "src/preload.js",
       "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/grandi/**",
+      "node_modules/@grandi/**"
+    ],
+    "extraResources": [
+      {
+        "from": "licenses",
+        "to": "licenses"
+      }
     ],
     "directories": {
       "buildResources": "public",
@@ -95,10 +109,18 @@
       "identity": "Creativeland, LLC (22SGVMMH49)",
       "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
       "extendInfo": {
-        "NSCameraUsageDescription": "Companion Dashboard needs access to your camera to display video inputs in boxes and canvas backgrounds."
+        "NSCameraUsageDescription": "Companion Dashboard needs access to your camera to display video inputs in boxes and canvas backgrounds.",
+        "NSLocalNetworkUsageDescription": "Companion Dashboard uses the local network to discover NDI® video sources and publish NDI outputs.",
+        "NSBonjourServices": [
+          "_ndi._tcp",
+          "_ndi._udp",
+          "_http._tcp"
+        ]
       }
     },
     "afterSign": "./notarize.js",
+    "afterPack": "./tools/after-pack-grandi.cjs",
+    "beforePack": "./tools/collect-licenses.cjs",
     "win": {
       "target": [
         {
@@ -121,6 +143,13 @@
       "category": "Utility",
       "icon": "public/icon.png",
       "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
+    },
+    "deb": {
+      "depends": [
+        "libavahi-client3",
+        "libavahi-common3",
+        "avahi-daemon"
+      ]
     },
     "nsis": {
       "oneClick": false,

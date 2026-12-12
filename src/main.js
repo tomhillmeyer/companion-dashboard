@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
 import DashboardWebServer from './webServer.js';
+import NdiService from './ndiService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isDev = process.env.NODE_ENV === 'development';
@@ -69,6 +70,43 @@ let windows = new Map();
 let windowWebServers = new Map(); // windowId -> webServer instance
 let windowCounter = 0;
 let windowAlwaysOnTopStates = new Map(); // windowId -> boolean
+
+// NDI: inputs are bridged to the renderer, outputs render each enabled page in
+// a hidden offscreen window served by that window's local web server.
+const ndiService = new NdiService({ ensureWebServer: ensureWebServerRunning });
+
+function ensureWebServerRunning(windowId) {
+    const webServer = windowWebServers.get(windowId);
+    if (!webServer) throw new Error('No web server found for this window');
+    if (webServer.isServerRunning()) {
+        return Promise.resolve({ port: webServer.getPort() });
+    }
+
+    const savedStates = loadWindowStates();
+    const saved = savedStates.find(state => state && String(state.id) === String(windowId));
+    const port = saved?.webServer?.port || (8100 + windowId - 1);
+    const hostname = saved?.webServer?.hostname || 'dashboard';
+
+    try {
+        webServer.start(port, hostname);
+    } catch (error) {
+        return Promise.reject(error);
+    }
+
+    return new Promise((resolve, reject) => {
+        const startedAt = Date.now();
+        const timer = setInterval(() => {
+            if (webServer.isServerRunning()) {
+                clearInterval(timer);
+                saveWindowStates();
+                resolve({ port: webServer.getPort() });
+            } else if (Date.now() - startedAt > 5000) {
+                clearInterval(timer);
+                reject(new Error(`Could not start the local web server on port ${port}`));
+            }
+        }, 100);
+    });
+}
 
 function loadWindowStates() {
     try {
@@ -216,6 +254,8 @@ function createWindow(windowState = null) {
 
     // Clean up when window is closed
     window.on('closed', () => {
+        ndiService.disposeWindow(windowId);
+
         // Stop and clean up the web server for this window
         const webServer = windowWebServers.get(windowId);
         if (webServer && webServer.isServerRunning()) {
@@ -398,6 +438,36 @@ function createMenu() {
         ];
     }
 
+    const helpMenu = {
+        label: 'Help',
+        submenu: [
+            {
+                label: 'Licenses & notices',
+                click: () => {
+                    const packagedDir = path.join(process.resourcesPath, 'licenses');
+                    const devDir = path.join(__dirname, '..', 'licenses');
+                    const target = fs.existsSync(packagedDir)
+                        ? packagedDir
+                        : (fs.existsSync(devDir) ? devDir : path.join(__dirname, '..', 'LICENSE.txt'));
+                    void shell.openPath(target).then((error) => {
+                        if (error) console.warn('Failed to open licenses:', error);
+                    });
+                }
+            },
+            {
+                label: 'NDI® information',
+                click: () => { void shell.openExternal('https://ndi.video/'); }
+            }
+        ]
+    };
+    if (!isMac) {
+        helpMenu.submenu.push({ type: 'separator' }, {
+            label: 'About Companion Dashboard',
+            click: () => app.showAboutPanel()
+        });
+    }
+    template.push(helpMenu);
+
     const menu = Menu.buildFromTemplate(template);
     Menu.setApplicationMenu(menu);
 }
@@ -413,6 +483,16 @@ app.whenReady().then(() => {
             callback(false);
         }
     });
+
+    app.setAboutPanelOptions({
+        applicationName: 'Companion Dashboard',
+        applicationVersion: app.getVersion(),
+        copyright: 'Created by Tom Hillmeyer / Creativeland, LLC',
+        credits: 'Independent from Bitfocus and Bitfocus Companion.\n\nNDI® is a registered trademark of Vizrt NDI AB.\nhttps://ndi.video/',
+        website: 'https://ndi.video/',
+    });
+
+    ndiService.registerIpc(ipcMain);
 
     createMenu();
 
@@ -624,6 +704,8 @@ ipcMain.handle('license-clear', async () => {
 // Clean up on app quit
 app.on('before-quit', (event) => {
     console.log('App is quitting. Current windows:', windows.size);
+
+    ndiService.destroy();
 
     // Don't save states here - they're already saved when web servers start/stop
     // This prevents overwriting the correct web server states

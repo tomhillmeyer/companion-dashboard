@@ -6,6 +6,7 @@ import './BoxSettingsModal.css';
 import ColorPicker from './ColorPicker';
 import FontPicker from './FontPicker';
 import type { VideoDevice } from './useVideoDevices';
+import { isNdiDeviceId, NDI_ATTRIBUTION, openNdiLink } from './ndi';
 import ROIModal from './ROIModal';
 import BoxPreview from './BoxPreview';
 import { createDefaultLayer } from './boxMigration';
@@ -1701,6 +1702,8 @@ export default function BoxSettingsModal({ boxData, onSave, onCancel, onDelete, 
                 </>
             );
         }
+        const cameraDevices = videoDevices.filter(device => device.kind !== 'ndi' && !isNdiDeviceId(device.deviceId));
+        const ndiDevices = videoDevices.filter(device => device.kind === 'ndi' || isNdiDeviceId(device.deviceId));
         return (
             <>
             {renderLayerHeader(layer)}
@@ -1736,11 +1739,24 @@ export default function BoxSettingsModal({ boxData, onSave, onCancel, onDelete, 
                                             {layer.deviceLabel ? `${layer.deviceLabel} (not connected)` : 'Camera (not connected)'}
                                         </option>
                                     )}
-                                    {videoDevices.map(device => (
-                                        <option key={device.deviceId} value={device.deviceId}>
-                                            {device.label}
-                                        </option>
-                                    ))}
+                                    {cameraDevices.length > 0 && (
+                                        <optgroup label="Cameras">
+                                            {cameraDevices.map(device => (
+                                                <option key={device.deviceId} value={device.deviceId}>
+                                                    {device.label}
+                                                </option>
+                                            ))}
+                                        </optgroup>
+                                    )}
+                                    {ndiDevices.length > 0 && (
+                                        <optgroup label="NDI® Sources">
+                                            {ndiDevices.map(device => (
+                                                <option key={device.deviceId} value={device.deviceId}>
+                                                    {device.label}
+                                                </option>
+                                            ))}
+                                        </optgroup>
+                                    )}
                                 </select>
                                 <button
                                     type="button"
@@ -1768,7 +1784,14 @@ export default function BoxSettingsModal({ boxData, onSave, onCancel, onDelete, 
                             </div>
                             {videoDevices.length === 0 && (
                                 <p style={{ margin: '8px 0 0', fontSize: '12px', color: '#999' }}>
-                                    No cameras found. Use Refresh to grant camera access.
+                                    No cameras or NDI® sources found. Use Refresh to grant camera access or rescan the network.
+                                </p>
+                            )}
+                            {ndiDevices.length > 0 && (
+                                <p style={{ margin: '8px 0 0', fontSize: '11px', color: '#888' }}>
+                                    <button type="button" className="ndi-link" onClick={openNdiLink}>ndi.video</button>
+                                    {' · '}
+                                    {NDI_ATTRIBUTION}.
                                 </p>
                             )}
                             {layer.deviceId && (

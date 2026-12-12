@@ -16,6 +16,8 @@ import { TitleBar } from './TitleBar.tsx';
 import { Capacitor } from '@capacitor/core';
 import { isWebClient as isBrowserClient, isNative, isElectron as isElectronPlatform } from './platform';
 import { VideoRelayManager } from './VideoRelayManager';
+import { useNdiSources, useNdiOutputStatus, isNdiDeviceId, toNdiDeviceId, defaultNdiOutputName, type NdiOutputConfig } from './ndi';
+import { ndiInputManager } from './NdiInputManager';
 import type { BoxData, CompanionConnection, VariableColor, PageData, AnimationSettings, AnimationType } from './types';
 import Moveable from 'react-moveable';
 import { evaluateComparison, isVariableRef, resolveOperand } from './variableComparison';
@@ -26,6 +28,15 @@ import { getDisplayPosition, getInternalPosition, computeRoiCropLayout } from '.
 import { collectNumberSources } from './boxSources';
 import { pressCompanionButton } from './companionButton';
 
+
+// NDI output names are derived from page names; drop the legacy editable field.
+const sanitizePages = (input: PageData[]): PageData[] =>
+    (Array.isArray(input) ? input : []).map(page => {
+        if (!page || typeof page !== 'object') return page;
+        const { ndiOutputName, ...rest } = page as PageData & { ndiOutputName?: string };
+        void ndiOutputName;
+        return rest as PageData;
+    });
 
 // Register both operands of a comparison condition as fetch sources when they
 // are variable references; either side may be a literal string or a variable.
@@ -174,7 +185,7 @@ export default function App() {
         const savedPages = localStorage.getItem(PAGES_STORAGE_KEY);
         if (savedPages) {
             try {
-                return JSON.parse(savedPages);
+                return sanitizePages(JSON.parse(savedPages));
             } catch (error) {
                 console.error('Failed to parse saved pages:', error);
                 return [{ id: uuid(), name: 'Page 1', order: 0 }];
@@ -231,7 +242,7 @@ export default function App() {
 
         // Handle pages import if provided
         if (importedPages && importedPages.length > 0) {
-            setPages(importedPages);
+            setPages(sanitizePages(importedPages));
             // Set current page to first imported page
             setCurrentPageId(importedPages[0].id);
         }
@@ -377,6 +388,16 @@ export default function App() {
         ));
     };
 
+    // Update a page's NDI output settings (host publishes it as an NDI source).
+    const handlePageNdiChange = (
+        pageId: string,
+        patch: Partial<Pick<PageData, 'ndiOutputEnabled' | 'ndiOutputWidth' | 'ndiOutputHeight' | 'ndiOutputFps'>>
+    ) => {
+        setPages(prev => prev.map(page =>
+            page.id === pageId ? { ...page, ...patch } : page
+        ));
+    };
+
     const handlePageDelete = (pageId: string) => {
         // Don't allow deleting the last page
         if (pages.length <= 1) return;
@@ -453,6 +474,23 @@ export default function App() {
     const [syncedVideoDevices, setSyncedVideoDevices] = useState<VideoDevice[]>([]);
     const { devices: videoDevices, refresh: refreshVideoDevices } = useVideoDevices(syncedVideoDevices);
 
+    // NDI runs on the Electron host only. Web clients receive the discovered
+    // list through the state sync and can select sources (relayed over WebRTC).
+    const ndiHostEnabled = isElectronPlatform() && !isNative();
+    const { sources: ndiSources, available: ndiAvailable, error: ndiError, refresh: refreshNdiSources } = useNdiSources(ndiHostEnabled);
+    const ndiDevices: VideoDevice[] = useMemo(
+        () => ndiSources.map(source => ({
+            deviceId: toNdiDeviceId(source.name),
+            label: source.name,
+            kind: 'ndi' as const,
+        })),
+        [ndiSources],
+    );
+    const effectiveVideoDevices: VideoDevice[] = useMemo(() => {
+        if (!isElectronPlatform() || isNative()) return videoDevices;
+        return [...videoDevices.filter(device => device.kind !== 'ndi'), ...ndiDevices];
+    }, [videoDevices, ndiDevices]);
+
     // UI-facing refresh: hosts re-enumerate locally, web clients ask the host.
     const handleRefreshVideoDevices = useCallback(() => {
         if (isBrowserClient()) {
@@ -463,7 +501,31 @@ export default function App() {
             return;
         }
         refreshVideoDevices();
-    }, [refreshVideoDevices]);
+        if (ndiHostEnabled) void refreshNdiSources();
+    }, [refreshVideoDevices, ndiHostEnabled, refreshNdiSources]);
+
+    // NDI outputs are host-only: one published source per enabled page.
+    const ndiOutputs: NdiOutputConfig[] = useMemo(() => {
+        if (!ndiHostEnabled) return [];
+        return pages
+            .filter(page => page.ndiOutputEnabled)
+            .map(page => ({
+                pageId: page.id,
+                name: defaultNdiOutputName(page.name),
+                width: page.ndiOutputWidth || 1920,
+                height: page.ndiOutputHeight || 1080,
+                fps: page.ndiOutputFps || 30,
+            }));
+    }, [pages, ndiHostEnabled]);
+
+    const ndiOutputStatus = useNdiOutputStatus(ndiHostEnabled);
+
+    useEffect(() => {
+        if (!ndiHostEnabled) return;
+        const api = (window as any).electronAPI?.ndi;
+        if (!api?.syncOutputs) return;
+        void api.syncOutputs(ndiOutputs);
+    }, [ndiHostEnabled, ndiOutputs]);
 
     // Mouse movement tracking for auto-hide page tabs
     const [showPageTabs, setShowPageTabs] = useState<boolean>(false);
@@ -856,8 +918,21 @@ export default function App() {
         return params.get('page');
     })();
 
+    // NDI output windows target a page by id (stable across renames) and ask
+    // for a chrome-free render.
+    const initialPageIdFromUrl = (() => {
+        if (typeof window === 'undefined') return null;
+        const params = new URLSearchParams(window.location.search);
+        return params.get('pageId');
+    })();
+
+    const isNdiOutputMode = (() => {
+        if (typeof window === 'undefined') return false;
+        return new URLSearchParams(window.location.search).get('ndi') === '1';
+    })();
+
     // Track whether URL has a page parameter (for hiding tabs)
-    const hasPageParamInUrl = initialPageSlugFromUrl !== null;
+    const hasPageParamInUrl = initialPageSlugFromUrl !== null || initialPageIdFromUrl !== null;
 
     // State for current page in display mode (allows navigation without localStorage)
     const [displayModePageId, setDisplayModePageId] = useState<string | null>(null);
@@ -874,9 +949,13 @@ export default function App() {
     const pageIdFromSlug = initialPageSlugFromUrl ?
         pages.find(p => pageNameToSlug(p.name) === initialPageSlugFromUrl)?.id : null;
 
+    const pageIdFromUrl = initialPageIdFromUrl && pages.some(page => page.id === initialPageIdFromUrl)
+        ? initialPageIdFromUrl
+        : null;
+
     // Override current page if we're on a page-specific URL
     // If in display mode without a page param, use displayModePageId or default to first page
-    const effectiveCurrentPageId = pageIdFromSlug ||
+    const effectiveCurrentPageId = pageIdFromUrl || pageIdFromSlug ||
         (isDisplayMode && pages.length > 0 ? (displayModePageId || pages[0]?.id) : currentPageId);
 
     // Responsive scaling: a page-level setting overrides the global one.
@@ -1336,20 +1415,23 @@ export default function App() {
     // Chromium device ids can change between sessions. On the host, re-link a
     // saved camera by its unique label while keeping the ROI intact.
     useEffect(() => {
-        if (!isElectronPlatform() || videoDevices.length === 0) return;
+        const cameraDevices = videoDevices.filter(device => device.kind !== 'ndi' && !isNdiDeviceId(device.deviceId));
+        if (!isElectronPlatform() || cameraDevices.length === 0) return;
 
         const hasLayerWork = boxes.some(box => (box.layers || []).some(layer => {
             if (layer.type !== 'video' || !layer.deviceId) return false;
-            if (!videoDevices.some(device => device.deviceId === layer.deviceId)) {
+            // NDI source ids are stable (name based) — never relink them.
+            if (isNdiDeviceId(layer.deviceId)) return false;
+            if (!cameraDevices.some(device => device.deviceId === layer.deviceId)) {
                 return !!layer.deviceLabel;
             }
             // Backfill a label for ids saved before labels existed.
             return !layer.deviceLabel;
         }));
-        const canvasMatch = videoDevices.find(device => device.deviceId === canvasBackgroundVideoDeviceId);
-        const hasCanvasWork = !!canvasBackgroundVideoDeviceId && (
+        const canvasMatch = cameraDevices.find(device => device.deviceId === canvasBackgroundVideoDeviceId);
+        const hasCanvasWork = !!canvasBackgroundVideoDeviceId && !isNdiDeviceId(canvasBackgroundVideoDeviceId) && (
             (!!canvasBackgroundVideoDeviceLabel &&
-                !videoDevices.some(device => device.deviceId === canvasBackgroundVideoDeviceId)) ||
+                !cameraDevices.some(device => device.deviceId === canvasBackgroundVideoDeviceId)) ||
             (!canvasBackgroundVideoDeviceLabel && !!canvasMatch)
         );
 
@@ -1362,7 +1444,8 @@ export default function App() {
                     let boxChanged = false;
                     const layers = (box.layers || []).map(layer => {
                         if (layer.type !== 'video' || !layer.deviceId) return layer;
-                        const current = videoDevices.find(device => device.deviceId === layer.deviceId);
+                        if (isNdiDeviceId(layer.deviceId)) return layer;
+                        const current = cameraDevices.find(device => device.deviceId === layer.deviceId);
 
                         if (current) {
                             if (layer.deviceLabel) return layer;
@@ -1371,7 +1454,7 @@ export default function App() {
                         }
 
                         if (!layer.deviceLabel) return layer;
-                        const matches = videoDevices.filter(device =>
+                        const matches = cameraDevices.filter(device =>
                             !device.labelIsFallback && device.label === layer.deviceLabel
                         );
                         if (matches.length !== 1) return layer;
@@ -1392,7 +1475,7 @@ export default function App() {
             if (canvasMatch && !canvasBackgroundVideoDeviceLabel) {
                 setCanvasBackgroundVideoDeviceLabel(canvasMatch.label);
             } else {
-                const matches = videoDevices.filter(device =>
+                const matches = cameraDevices.filter(device =>
                     !device.labelIsFallback && device.label === canvasBackgroundVideoDeviceLabel
                 );
                 if (matches.length === 1) {
@@ -1607,7 +1690,7 @@ export default function App() {
                     variableValues: allVariableValues,
                     htmlVariableValues: allHtmlVariableValues,
                     imageData,
-                    videoDevices,
+                    videoDevices: effectiveVideoDevices,
                     fontFamily,
                     scaleEnabled,
                     designWidth,
@@ -1631,7 +1714,8 @@ export default function App() {
         };
 
         updateWebServer();
-    }, [boxes, pages, canvasBackgroundColor, canvasBackgroundColorText, canvasBackgroundVariableColors, canvasBackgroundImageOpacity, canvasBackgroundImageSize, canvasBackgroundImageWidth, canvasBackgroundVideoEnabled, canvasBackgroundVideoDeviceId, canvasBackgroundVideoDeviceLabel, canvasBackgroundVideoSize, canvasBackgroundVideoROI, refreshRateMs, connections, companionBaseUrl, videoDevices, fontFamily, scaleEnabled, designWidth, mainConnectionValid, additionalConnectionValidities, textAnimation, backgroundImageAnimation, colorAnimation, animationDuration, isLicensed]);
+    }, [boxes, pages, canvasBackgroundColor, canvasBackgroundColorText, canvasBackgroundVariableColors, canvasBackgroundImageOpacity, canvasBackgroundImageSize, canvasBackgroundImageWidth, canvasBackgroundVideoEnabled, canvasBackgroundVideoDeviceId, canvasBackgroundVideoDeviceLabel, canvasBackgroundVideoSize, canvasBackgroundVideoROI, refreshRateMs, connections, companionBaseUrl, effectiveVideoDevices, fontFamily, scaleEnabled, designWidth, mainConnectionValid, additionalConnectionValidities, textAnimation, backgroundImageAnimation, colorAnimation, animationDuration, isLicensed]);
+
 
     // WebSocket sync for full app server (when running in browser)
     useEffect(() => {
@@ -1667,8 +1751,9 @@ export default function App() {
                 }
 
                 if (stateData.pages) {
-                    setPages(stateData.pages);
-                    localStorage.setItem(PAGES_STORAGE_KEY, JSON.stringify(stateData.pages));
+                    const nextPages = sanitizePages(stateData.pages);
+                    setPages(nextPages);
+                    localStorage.setItem(PAGES_STORAGE_KEY, JSON.stringify(nextPages));
                 }
 
                 if (stateData.canvasSettings) {
@@ -1804,8 +1889,9 @@ export default function App() {
 
                             // Update pages
                             if (data.pages) {
-                                setPages(data.pages);
-                                localStorage.setItem(PAGES_STORAGE_KEY, JSON.stringify(data.pages));
+                                const nextPages = sanitizePages(data.pages);
+                                setPages(nextPages);
+                                localStorage.setItem(PAGES_STORAGE_KEY, JSON.stringify(nextPages));
                             }
 
                             // Update canvas settings
@@ -1952,6 +2038,11 @@ export default function App() {
         } else if (isElectron) {
             // Initialize VideoRelayManager for Electron host
             videoRelayManagerRef.current = new VideoRelayManager(true); // true = Electron host
+            videoRelayManagerRef.current.setExternalStreamProvider({
+                has: (deviceId: string) => isNdiDeviceId(deviceId),
+                acquire: (deviceId: string) => ndiInputManager.acquire(deviceId),
+                release: (deviceId: string) => ndiInputManager.release(deviceId),
+            });
             videoRelayManagerRef.current.setupElectronHostSignaling();
             setVideoRelayManagerReady(true); // Trigger re-render of Box components
         }
@@ -2484,7 +2575,7 @@ export default function App() {
     // Show overlay when running in browser (both / and /control) and disconnected
     const isElectron = typeof window !== 'undefined' && (window as any).electronAPI;
     const isCapacitorPlatform = Capacitor.isNativePlatform();
-    const showDisconnectOverlay = !isElectron && !isCapacitorPlatform && !isConnected;
+    const showDisconnectOverlay = !isElectron && !isCapacitorPlatform && !isConnected && !isNdiOutputMode;
 
     return (
         <div
@@ -2494,7 +2585,7 @@ export default function App() {
                 width: '100%',
                 ...canvasStyle
             }}>
-            <TitleBar />
+            {!isNdiOutputMode && <TitleBar />}
 
             {/* Canvas background video */}
             {!isNative() && canvasBackgroundVideoEnabled && canvasBackgroundVideoDeviceId && (() => {
@@ -2676,7 +2767,7 @@ export default function App() {
                 onCanvasBackgroundVideoSizeChange={setCanvasBackgroundVideoSize}
                 canvasBackgroundVideoROI={canvasBackgroundVideoROI}
                 onCanvasBackgroundVideoROIChange={setCanvasBackgroundVideoROI}
-                videoDevices={videoDevices}
+                videoDevices={effectiveVideoDevices}
                 refreshVideoDevices={handleRefreshVideoDevices}
                 refreshRateMs={refreshRateMs}
                 onRefreshRateMsChange={setRefreshRateMs}
@@ -2690,6 +2781,10 @@ export default function App() {
                 designWidth={designWidth}
                 onDesignWidthChange={setDesignWidth}
                 onPageScaleChange={handlePageScaleChange}
+                onPageNdiChange={handlePageNdiChange}
+                ndiAvailable={ndiAvailable}
+                ndiError={ndiError}
+                ndiOutputStatus={ndiOutputStatus}
                 textAnimation={textAnimation}
                 onTextAnimationChange={setTextAnimation}
                 backgroundImageAnimation={backgroundImageAnimation}
@@ -2783,7 +2878,7 @@ export default function App() {
                             centralVariableValues={allVariableValues}
                             videoRelayManager={videoRelayManagerRef.current}
                             videoRelayManagerReady={videoRelayManagerReady}
-                            videoDevices={videoDevices}
+                            videoDevices={effectiveVideoDevices}
                             refreshVideoDevices={handleRefreshVideoDevices}
                             animationSettings={animationSettings}
                             boxRef={(el) => {
@@ -2914,7 +3009,7 @@ snapDirections={{ top: true, left: true, bottom: true, right: true }}
                 />
             )}
 
-            {toastMessage && (
+            {toastMessage && !isNdiOutputMode && (
                 <div className="app-toast">{toastMessage}</div>
             )}
         </div >
