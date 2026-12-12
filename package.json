@@ -27,10 +27,10 @@
     "dist:all": "node tools/prepare-grandi.mjs darwin arm64 && node tools/prepare-grandi.mjs darwin x64 && node tools/prepare-grandi.mjs win32 x64 && node tools/prepare-grandi.mjs linux x64 && node tools/prepare-grandi.mjs linux arm64 && node tools/linux-deb.mjs -mwl"
   },
   "dependencies": {
-    "@capacitor/core": "^7.0.0",
-    "@capacitor/filesystem": "^7.1.1",
-    "@capacitor/ios": "^7.0.0",
-    "@capacitor/share": "^7.0.1",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/ios": "^8.7.1",
+    "@capacitor/share": "^8.0.3",
     "bonjour-service": "^1.3.0",
     "cors": "^2.8.5",
     "electron-notarize": "^1.2.2",
@@ -50,7 +50,7 @@
   },
   "devDependencies": {
     "@capacitor/assets": "^3.0.5",
-    "@capacitor/cli": "^7.0.0",
+    "@capacitor/cli": "^8.7.1",
     "@electron/notarize": "^3.0.1",
     "@electron/osx-sign": "^2.0.0",
     "@eslint/js": "^9.25.0",
@@ -110,7 +110,7 @@
       "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
       "extendInfo": {
         "NSCameraUsageDescription": "Companion Dashboard needs access to your camera to display video inputs in boxes and canvas backgrounds.",
-        "NSLocalNetworkUsageDescription": "Companion Dashboard uses the local network to discover NDI® video sources and publish NDI outputs.",
+        "NSLocalNetworkUsageDescription": "Companion Dashboard uses the local network to discover NDI\u00ae video sources and publish NDI outputs.",
         "NSBonjourServices": [
           "_ndi._tcp",
           "_ndi._udp",
